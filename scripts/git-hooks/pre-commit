@@ -1,6 +1,6 @@
 #!/bin/bash
 # Before every commit (the same file in every repository of the project; everyware's
-# scripts/setup-agents.sh installs the hooks): not on main, the author is the project's, the
+# scripts/setup-agents.sh installs the hooks): not on main, the author is the repository's own, the
 # staged change has nothing private in it; then the repository's own scripts/check.sh, when it
 # has one (ui-lib: the tests, the docs, no use case in the API). AGENTS.md of everyware, "In git"
 # and "How a change lands", has the rules.
@@ -13,25 +13,42 @@ if [ "$branch" = main ] && git rev-parse -q --verify HEAD >/dev/null; then
 fi
 status=0
 fail() { echo "pre-commit: $*" >&2; status=1; }
+# the author is the one this repository is set up for: the name and address in its own git
+# configuration, not the computer's global one (a second identity on the same computer does not
+# get into a commit by accident)
+name=$(git config --local --includes user.name || true)
+email=$(git config --local --includes user.email || true)
 ident=$(git var GIT_AUTHOR_IDENT)
-case "$ident" in
-    "Daniel Georg <passenger6@gmail.com> "*) ;;
-    *) fail "the author is '${ident%>*}>': git config user.name 'Daniel Georg'; git config user.email passenger6@gmail.com" ;;
-esac
+if [ -z "$name" ] || [ -z "$email" ]; then
+    fail "this repository has no author of its own: git config user.name '<your name>'; git config user.email <your address>"
+else
+    # (compared as git writes them: it drops quotes and commas at the ends of a name)
+    want=$(GIT_AUTHOR_NAME=$name GIT_AUTHOR_EMAIL=$email git var GIT_AUTHOR_IDENT)
+    [ "${ident%>*}" = "${want%>*}" ] || fail "the author is '${ident%>*}>', this repository's is '${want%>*}>'"
+fi
 # a Figma file key or a token (the brackets keep this line from matching itself) ...
-patterns='figma\.com/(design|file)/[A-Za-z0-9]{15,}|FIGMA_TOKE[N]=[A-Za-z0-9_-]{20,}'
+patterns='figma\.com/(design|file)/[A-Za-z0-9]{15,}
+FIGMA_TOKE[N]=[A-Za-z0-9_-]{20,}'
 # ... and the person's own words (a user id, a work address): a file outside git, one extended
 # regex per line, written once by hand (setup-agents.sh makes the empty file with the comment)
 words=${EVERYWARE_PRIVATE_WORDS:-${HOME:-}/.config/everyware/private-words}
 if [ -f "$words" ]; then
-    # (spaces and a CR trimmed: a blank line would match three spaces, a CR would match nothing)
-    more=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$words" | grep -v '^#' | grep -v '^$' | paste -sd'|')
-    [ -z "$more" ] || patterns="$patterns|$more"
+    # (spaces and a CR trimmed: a blank line would match everything, a CR would match nothing)
+    more=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$words" | grep -v '^#' | grep -v '^$')
+    [ -z "$more" ] || patterns="$patterns
+$more"
 else
     echo "pre-commit: $words is missing, the private words are not checked: run everyware's scripts/setup-agents.sh" >&2
 fi
-private=$(git diff --cached -U0 | grep '^+' | grep -nE -e "$patterns" || true)
+# one pattern a line: a line grep does not take as a regex stops the commit, it does not switch
+# the check off
+private=$(git diff --cached -U0 | grep '^+' | grep -nE -f <(printf '%s\n' "$patterns")); rc=$?
+[ $rc -le 1 ] || fail "$words has a line grep does not take as an extended regex"
 [ -z "$private" ] || { fail "something private in the staged change (a user id, a work address, a Figma key or token):"; echo "$private" | head -5 >&2; }
+# the same words in the author and the committer: an identity that must not be in a commit, set
+# in the repository by mistake
+who=$(printf '%s\n%s\n' "${ident%>*}>" "$(git var GIT_COMMITTER_IDENT | sed 's/>[^>]*$/>/')" | grep -E -f <(printf '%s\n' "$patterns"))
+[ -z "$who" ] || { fail "something private in the author or the committer:"; echo "$who" | sort -u >&2; }
 [ $status = 0 ] || exit $status
 top=$(git rev-parse --show-toplevel)
 [ -f "$top/scripts/check.sh" ] || exit 0
