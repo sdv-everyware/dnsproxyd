@@ -1,7 +1,22 @@
 #!/bin/bash
-# No AI attribution and no co-author trailer in the history (AGENTS.md of everyware, "In git").
-# (the brackets keep this file from matching itself)
-if grep -qiE 'Co-Authored-B[y]|Generated wit[h] \[|noreply@anthropi[c]' "$1"; then
-    echo "commit-msg: no AI attribution and no co-author trailer in a commit message" >&2
+# What the person who commits does not want in a commit message of their own: a file outside
+# git, one extended regex per line, matched without regard to case (EVERYWARE_COMMIT_WORDS, by
+# default ~/.config/everyware/commit-words). Without the file nothing is checked.
+words=${EVERYWARE_COMMIT_WORDS:-${HOME:-}/.config/everyware/commit-words}
+[ -f "$words" ] || exit 0
+# (spaces and a CR trimmed: a blank line would match everything)
+patterns=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$words" | grep -v '^#' | grep -v '^$')
+[ -n "$patterns" ] || exit 0
+# the message as git will keep it: without the diff of `git commit -v` and, when an editor wrote
+# the file, without its comment lines (git sets GIT_EDITOR=: when there was none; a person who
+# sets it to that gets the comment lines checked too)
+msg=$(sed '/^. -\{24\} >8 -\{24\}$/,$d' "$1")
+[ "${GIT_EDITOR:-}" = : ] || msg=$(printf '%s\n' "$msg" | git stripspace --strip-comments)
+found=$(printf '%s\n' "$msg" | grep -niE -f <(printf '%s\n' "$patterns")); rc=$?
+# (a line grep does not take as a regex stops the commit: it does not switch the check off)
+[ $rc -le 1 ] || { echo "commit-msg: $words has a line grep does not take as an extended regex" >&2; exit 1; }
+if [ -n "$found" ]; then
+    echo "commit-msg: the message has something $words refuses:" >&2
+    echo "$found" | head -5 >&2
     exit 1
 fi
