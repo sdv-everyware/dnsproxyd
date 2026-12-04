@@ -32,9 +32,9 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 fn main() {
     // SAFETY: first thing in main, before anything takes ownership of a file descriptor.
-    // rustutils hands out init's socket only through this registry.
-    if let Err(err) = unsafe { rustutils::inherited_fd::init_once() } {
-        eprintln!("inherited_fd::init_once: {err}");
+    // rustutils hands out init's socket only through this registry (command_fds).
+    if let Err(err) = unsafe { command_fds::inherited::init_inherited_fds() } {
+        eprintln!("init_inherited_fds: {err}");
         std::process::exit(1);
     }
     android_logger::init_once(

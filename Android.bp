@@ -9,6 +9,7 @@ rust_defaults {
     srcs: ["src/main.rs"],
     rustlibs: [
         "libandroid_logger",
+        "libcommand_fds",
         "liblibc",
         "liblog_rust",
         "librustutils",
